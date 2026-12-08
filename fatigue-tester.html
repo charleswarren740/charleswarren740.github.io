@@ -1,0 +1,399 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Rotating-bending fatigue testing machine — Charles Warren</title>
+<meta name="description" content="Case study: an Arduino-controlled rotating-bending fatigue testing machine built by a seven-person capstone team on a $1,000 budget. Closed-loop speed control, inline load measurement, differential-RPM failure detection.">
+<meta name="author" content="Charles Warren">
+<meta name="theme-color" content="#f5f5f3">
+<meta property="og:type" content="article">
+<meta property="og:site_name" content="Charles Warren">
+<meta property="og:title" content="Rotating-bending fatigue testing machine — case study">
+<meta property="og:description" content="Closed-loop BLDC speed control, inline load measurement, differential-RPM failure detection, and what the first run to failure did and did not establish.">
+<meta name="twitter:card" content="summary">
+<link rel="icon" href="../assets/img/favicon.svg" type="image/svg+xml">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@600&amp;family=IBM+Plex+Mono:wght@400;500&amp;family=IBM+Plex+Sans:wght@400;600&amp;display=swap">
+<link rel="stylesheet" href="../assets/css/styles.css">
+</head>
+<body>
+<a class="skip-link" href="#main">Skip to content</a>
+
+<header class="header">
+  <div class="header__inner">
+    <a class="wordmark" href="../index.html">Charles Warren</a>
+    <button class="nav__toggle" type="button" aria-expanded="false" aria-controls="site-nav">
+      <span></span><span class="visually-hidden">Menu</span>
+    </button>
+    <nav class="nav" id="site-nav" aria-label="Primary">
+      <a href="fatigue-tester.html" aria-current="page">Work</a>
+      <a href="../about.html">About</a>
+      <a class="btn btn--primary btn--compact" href="../resume.pdf" target="_blank" rel="noopener">Résumé</a>
+    </nav>
+  </div>
+</header>
+
+<main id="main">
+<div class="container">
+<div class="doc">
+
+  <nav class="rail" aria-label="Contents">
+    <ul>
+      <li><a href="#problem">1 Problem</a></li>
+      <li><a href="#requirements">2 Requirements</a></li>
+      <li><a href="#approach">3 Approach</a></li>
+      <li><a href="#mechanical">4 Mechanical</a></li>
+      <li><a href="#drive">5 Drive and control</a></li>
+      <li><a href="#instrumentation">6 Instrumentation</a></li>
+      <li><a href="#interface">7 Interface</a></li>
+      <li><a href="#logging">8 Data logging</a></li>
+      <li><a href="#testing">9 Testing</a></li>
+      <li><a href="#challenges">10 Challenges</a></li>
+      <li><a href="#results">11 Results</a></li>
+      <li><a href="#changes">12 What I'd change</a></li>
+      <li><a href="#artifacts">13 Artifacts</a></li>
+    </ul>
+  </nav>
+
+  <div class="doc__body">
+
+    <header class="article-head">
+      <p class="label">Capstone · two semesters · team of seven</p>
+      <h1>Rotating-bending fatigue testing machine</h1>
+      <p class="standfirst">A machine that rotates a stepped aluminum specimen under a set bending load until it fails, holding speed closed-loop, measuring the load inline, logging the run over USB, and stopping itself when the specimen cracks.</p>
+      <p class="meta">~11 min read</p>
+
+      <dl class="spec">
+        <div><dt>My role</dt><dd>Software lead · assembly · safety enclosure</dd></div>
+        <div><dt>Team</dt><dd>7 people, two semesters</dd></div>
+        <div><dt>Budget</dt><dd>$1,000</dd></div>
+        <div><dt>Drive</dt><dd>BLDC · 2,710 rpm average · BLD-510B</dd></div>
+        <div><dt>Control</dt><dd>Arduino Mega, C++</dd></div>
+        <div><dt>Load</dt><dd>Inline load cell, 0–490 N, HX711</dd></div>
+        <div><dt>Specimen</dt><dd>Ø0.3 in gauge / Ø0.5 in ends, 6.5 in</dd></div>
+        <div><dt>Interface</dt><dd>4.0 in TFT, 480 × 320, GUIslice</dd></div>
+        <div><dt>Logging</dt><dd>USB → PC application → CSV</dd></div>
+        <div><dt>Run to failure</dt><dd>14,569 cycles · 58 N avg · 5:22</dd></div>
+      </dl>
+
+      <div class="jump">
+        <h2 class="label">Sections</h2>
+        <ol>
+          <li><a href="#problem">1 Problem</a></li>
+          <li><a href="#requirements">2 Requirements</a></li>
+          <li><a href="#approach">3 Approach</a></li>
+          <li><a href="#mechanical">4 Mechanical</a></li>
+          <li><a href="#drive">5 Drive</a></li>
+          <li><a href="#instrumentation">6 Instrumentation</a></li>
+          <li><a href="#interface">7 Interface</a></li>
+          <li><a href="#logging">8 Logging</a></li>
+          <li><a href="#testing">9 Testing</a></li>
+          <li><a href="#challenges">10 Challenges</a></li>
+          <li><a href="#results">11 Results</a></li>
+          <li><a href="#changes">12 Changes</a></li>
+          <li><a href="#artifacts">13 Artifacts</a></li>
+        </ol>
+      </div>
+    </header>
+
+    <section id="problem">
+      <h2>1 Problem and objectives</h2>
+      <p>Fatigue is the failure of a part under a stress it survives once, repeated until it does not. It is why a shaft breaks after months in service at a load it was designed for. Characterising it means applying a known, repeating stress to a specimen and counting cycles until it fails.</p>
+      <p>The capstone brief was to build a machine that could do that, from scratch, inside two semesters. Five things had to work:</p>
+      <ul class="list">
+        <li>apply a controllable bending load to a rotating specimen;</li>
+        <li>hold the shaft speed steady under that load instead of letting the motor bog down;</li>
+        <li>measure the applied load and show it live, so the operator can set the target;</li>
+        <li>count cycles and log the run;</li>
+        <li>detect failure and stop the machine without an operator watching it.</li>
+      </ul>
+    </section>
+
+    <section id="requirements">
+      <h2>2 Requirements and constraints</h2>
+      <p>Four constraints shaped every decision that followed.</p>
+      <ul class="list">
+        <li><strong>$1,000 for the entire build.</strong> That excluded parts we wanted, and it is why the motor and bearing mounts are printed rather than machined.</li>
+        <li><strong>Two semesters, seven people.</strong> Work had to be divided and integrated, not done twice.</li>
+        <li><strong>Our own shop's capability.</strong> Manual lathe, CNC mill, laser cutter, 3D printers. No castings, no custom ground shafts, no buying our way out of a tolerance problem.</li>
+        <li><strong>Safety.</strong> A specimen spinning at 3,000 rpm under load is stored energy. It needed a guard, and the guard needed to be verifiably in place before a run could start.</li>
+      </ul>
+    </section>
+
+    <section id="approach">
+      <h2>3 Approach and architecture</h2>
+      <p>A rotating-bending machine produces fully reversed stress at the specimen surface with a simple, cheap mechanism: bend a round shaft while it turns, and every surface element sees tension and compression once per revolution. No hydraulic actuator, no load frame, no servo — the cycle count is just revolutions.</p>
+      <p>The architecture that came out of that:</p>
+
+      <figure class="figure">
+        <div class="diagram">
+          <div class="diagram__row">
+            <span class="node">24 V DC supply</span>
+            <span class="link">→</span>
+            <span class="node">BLD-510B driver<small>12–48 V DC, 15 A</small></span>
+            <span class="link">duty cycle →</span>
+            <span class="node">BLDC motor<small>PG speed output</small></span>
+          </div>
+          <div class="diagram__row">
+            <span class="node">Nylon rope<small>applies the bending load</small></span>
+            <span class="link">→</span>
+            <span class="node node--signal">Inline load cell<small>0–490 N</small></span>
+            <span class="link">→</span>
+            <span class="node">HX711 amplifier</span>
+          </div>
+          <div class="diagram__row">
+            <span class="node">Hall sensors<small>motor side · specimen side</small></span>
+            <span class="link">→</span>
+            <span class="node">Arduino Mega<small>C++</small></span>
+            <span class="link">↔</span>
+            <span class="node">4.0 in TFT<small>GUIslice</small></span>
+          </div>
+          <div class="diagram__row">
+            <span class="node">E-stop<small>wired to driver</small></span>
+            <span class="link">→</span>
+            <span class="node">USB serial</span>
+            <span class="link">→</span>
+            <span class="node">PC application<small>CSV log</small></span>
+          </div>
+        </div>
+        <figcaption>
+          <span class="fig-no">Fig. 1</span>
+          <span>System architecture: power and drive on the first row, instrumentation on the second, control and data on the last two.</span>
+        </figcaption>
+      </figure>
+
+      <p>Two decisions carried the rest. Bearings were specified for stiffness and low friction at once — rigid enough that the load goes into the specimen rather than into deflection, free enough that the motor is not fighting its own rig. And the motor is brushless with a speed output on the driver, so speed can be closed-loop rather than a guess at a duty cycle.</p>
+    </section>
+
+    <section id="mechanical">
+      <h2>4 Mechanical design</h2>
+      <p>The frame is aluminum T-slot extrusion, which let us reposition the bearing blocks as the assembly changed instead of re-machining a weldment. The specimen sits in two UCP204 pillow blocks on a 20 mm shaft — self-aligning insert bearings in cast housings, specified by a teammate for load capacity with low running friction. The specimen itself is stepped: Ø0.3 in at the gauge section, Ø0.5 in at the ends, 6.5 in overall, so that the gauge section is the only place the bending moment can break it.</p>
+      <p>Four ASA-printed blocks carry the motor and the bearing assembly. Those were designed and printed by another teammate, and they are the part of this design I would change first (see <a href="#changes">section 12</a>). Load is applied through a nylon rope, and the whole rotating assembly is enclosed.</p>
+      <p>The enclosure is mine: laser-cut acrylic with hall-effect sensors that verify the guard is in the correct position before the machine will run. A guard you have to remember to close is not a guard.</p>
+
+      <figure class="figure">
+        <div class="figure__media">
+          <img src="../assets/img/machine-overhead.webp" width="1011" height="674"
+               alt="The assembled rig seen from above: motor and pillow blocks on an aluminum extrusion frame, control box with touchscreen and E-stop, and the load frame with its tensioner at the front.">
+        </div>
+        <figcaption>
+          <span class="fig-no">Fig. 2</span>
+          <span>The assembled rig. Motor and pillow blocks on the extrusion frame, control box with touchscreen and E-stop, and the load frame at the front.</span>
+        </figcaption>
+      </figure>
+
+      <figure class="figure">
+        <div class="figure__media">
+          <img src="../assets/img/placeholder-3x2.svg" width="1200" height="800"
+               alt="Placeholder. A SolidWorks assembly render belongs here.">
+        </div>
+        <figcaption>
+          <span class="fig-no">Fig. 3</span>
+          <span>Image required: isometric SolidWorks assembly render, exported as PNG at 2400 px on white.</span>
+        </figcaption>
+      </figure>
+
+      <div class="figure-stack">
+        <figure class="figure">
+          <div class="figure__media">
+            <img src="../assets/img/machine-guard.webp" width="1200" height="1500"
+                 alt="The stepped specimen in its pillow blocks beneath the acrylic guard, with the nylon rope and inline load cell taking the load.">
+          </div>
+          <figcaption>
+            <span class="fig-no">Fig. 4</span>
+            <span>The acrylic guard over the specimen and load path. Hall-effect sensors confirm it is in place before a run can start.</span>
+          </figcaption>
+        </figure>
+
+        <figure class="figure">
+          <div class="figure__media">
+            <img src="../assets/img/specimen-level.webp" width="1200" height="1200"
+                 alt="The stepped specimen held in two black pillow blocks, with a blue machinist's level resting across the bearing assembly.">
+          </div>
+          <figcaption>
+            <span class="fig-no">Fig. 5</span>
+            <span>The stepped specimen in its pillow blocks, with a machinist's level across the assembly during the height check in section 9.</span>
+          </figcaption>
+        </figure>
+      </div>
+    </section>
+
+    <section id="drive">
+      <h2>5 Drive and control</h2>
+      <p>A brushless DC motor rated to 3,000 rpm drives the specimen through a BLD-510B driver, 12–48 V DC at up to 15 A. The Arduino Mega does not command a speed directly; it outputs a duty cycle to the driver, which is a different thing once the specimen is under load. Left open-loop, the shaft slows as the bending load comes on and the test is no longer at the stress you think it is.</p>
+      <p>So speed is closed-loop: the speed output on the driver feeds rpm back to the Mega, and the duty cycle is adjusted to hold the setpoint through the run. At the speeds we ran, that produces roughly 45–50 fully reversed cycles per second, which is what makes a 14,000-cycle test a five-minute test rather than a morning.</p>
+
+      <figure class="figure">
+        <div class="figure__media">
+          <img src="../assets/img/placeholder-3x2.svg" width="1200" height="800"
+                 alt="Placeholder. A photograph of the electronics panel belongs here.">
+        </div>
+        <figcaption>
+          <span class="fig-no">Fig. 6</span>
+          <span>Photograph required: the driver, Mega, HX711 and wiring inside the enclosure. An honest panel beats a staged one.</span>
+        </figcaption>
+      </figure>
+    </section>
+
+    <section id="instrumentation">
+      <h2>6 Instrumentation and failure detection</h2>
+      <p>Bending load is measured inline with a 0–50 kg (490 N) tension/compression load cell through an HX711 amplifier. The live reading is on the screen while the operator applies load, which is what makes the target settable at all: you watch the number, not a weight.</p>
+      <p>The detector is the part I would keep and the part I would replace. Failure is detected by comparing hall-effect rpm at the motor end of the train against rpm at the specimen end. A cracked specimen stops transmitting rotation faithfully, the two readings diverge, and the firmware ends the test. It worked on the one run to failure. It also costs a second sensor, a cable run across a rotating assembly, and one more thing to go wrong — which is why <a href="#changes">section 12</a> proposes replacing it.</p>
+      <p>Independently of all software, an E-stop cuts motor power at the driver. It was tested, and it works with the controller hung.</p>
+    </section>
+
+    <section id="interface">
+      <h2>7 Operator interface</h2>
+      <p>The interface runs on a 4.0 in, 480 × 320 TFT on SPI (ST7796S controller) using GUIslice — an open-source embedded GUI framework whose builder generates the layout and whose C library draws it. That choice mattered: it meant the machine has its own screen and does not need a laptop to be operated, only to be logged.</p>
+      <p>The main screen shows live rpm, live load, the cycle count, and the setpoint, with start and stop. When a test ends, the results page reports the run so the operator reads the outcome at the machine rather than in a spreadsheet.</p>
+
+      <figure class="figure">
+        <div class="figure__media">
+          <img src="../assets/img/ui-results.webp" width="1400" height="933"
+               alt="The machine's touchscreen showing the results page: 14,569 total cycles, 2,710 average rpm, 58 N average load, 5 minutes 22 seconds total time, with New Study and Export to PC buttons.">
+        </div>
+        <figcaption>
+          <span class="fig-no">Fig. 7</span>
+          <span>The results page at the end of a run: cycles, average rpm, average load, elapsed time. Export to PC writes the run to CSV over USB.</span>
+        </figcaption>
+      </figure>
+    </section>
+
+    <section id="logging">
+      <h2>8 Data logging</h2>
+      <p>The Mega streams over USB serial to a desktop application written for this project, which writes a CSV row of total cycles, average rpm, average load, and elapsed time. An Export to PC button on the machine's own results page starts the transfer.</p>
+      <p>That is a summary, not a time series. The log is written when a test completes or the operator stops it, so it records what happened but not how it happened — no load drift during the run, no view of the failure developing. It is the third item in <a href="#changes">section 12</a>, and the one that would most improve the data.</p>
+    </section>
+
+    <section id="testing">
+      <h2>9 Testing and validation</h2>
+      <p>Commissioning was iterative and mostly mechanical. The four printed blocks that carry the motor and bearings had to put the shaft at the same height; we brought that within 1 mm across all four, checked with a level and a probe, over many print iterations. The E-stop was tested against a live drive. Loading and unloading cycles were run during assembly to check the load path before any specimen was taken to failure.</p>
+      <p>The machine then ran one specimen to failure. That result is in <a href="#results">section 11</a>, with what it does and does not establish.</p>
+    </section>
+
+    <section id="challenges">
+      <h2>10 Challenges and iterations</h2>
+
+      <h3>Vibration</h3>
+      <p>The rig shook itself loose. The first response was fastener integrity, and it was the right first response: lock washers, Loctite on the threads, self-tapping screws into the bearing mounts, locking nuts, and every fastener re-checked for torque. It helped, and it did not fix the cause. The cause was compliance — four separately printed mounts with bolt compression in plastic — plus the residual misalignment those mounts allowed. Section 12 is where that gets solved properly.</p>
+
+      <h3>A bearing climbing out of its housing</h3>
+      <p>Under the bending moment, one insert bearing walked out of its pillow block. A UCP204 holds its bearing by the spherical seat and set screws, not by any positive axial location, so a sustained moment can push it out; the failure mode was in the part specification, not in the assembly. We retained it in the field with adhesive on the outer race and self-tapping screws through the housing. It held, and it is not a solution I would ship — the correct fix is a defined press fit or a bearing with positive axial location, and a retaining compound rather than adhesive.</p>
+
+      <h3>Getting four blocks to line up</h3>
+      <p>Every block was printed separately, so their heights only agreed by iteration. Bringing the assembly within 1 mm took many prints and a level-and-probe check on the finished stack. A single machined baseplate with the blocks dowelled to it would get an order of magnitude closer, and it removes the variable entirely instead of chasing it.</p>
+    </section>
+
+    <section id="results">
+      <h2>11 Results</h2>
+      <p>The specimen failed at <strong>14,569 cycles</strong>, with the load set to 60 N and averaging <strong>58 N</strong> through the run, at an average of <strong>2,710 rpm</strong> over 5 min 22 s (Fig. 7). The machine applied the load, held speed, counted cycles, detected the failure autonomously, and wrote the log.</p>
+      <p>That result is not a material fatigue datum, and the case study will not present it as one: the specimen had already been loaded and unloaded repeatedly during commissioning, so its history is unknown and its life is not the life of the material.</p>
+      <p>Two independent reasons rule out a fatigue curve from this project anyway:</p>
+      <ul class="list">
+        <li><strong>The material is not certified.</strong> The stock came from unlabeled laboratory scrap. A fatigue curve is only valid for a known alloy and temper.</li>
+        <li><strong>The time scale.</strong> At 50 Hz, a single 10<sup>7</sup>-cycle specimen takes about 56 hours of continuous running, and a curve needs several specimens at several stress levels. That is a test programme, not a capstone.</li>
+      </ul>
+
+      <p class="note"><strong>Material note.</strong> Specimen material is aluminum, alloy unverified. We make no claim about its properties. Stainless steel specimens were procured for later testing.</p>
+
+      <figure class="figure">
+        <div class="figure__media">
+          <img src="../assets/img/placeholder-1x1.svg" width="800" height="800"
+               alt="Placeholder. A macro photograph of the fracture surface belongs here.">
+        </div>
+        <figcaption>
+          <span class="fig-no">Fig. 8</span>
+          <span>Photograph required: the fracture surface of the failed specimen, macro, square crop.</span>
+        </figcaption>
+      </figure>
+
+      <figure class="figure">
+        <div class="chart">
+          <svg viewBox="0 0 480 260" role="img" aria-label="Schematic of the failure detector: motor-side rpm stays constant while specimen-side rpm falls after a crack forms, crossing a threshold that stops the test.">
+            <line x1="48" y1="200" x2="462" y2="200" stroke="#666b6f" stroke-width="1"/>
+            <line x1="48" y1="200" x2="48" y2="28" stroke="#666b6f" stroke-width="1"/>
+            <line x1="48" y1="96" x2="462" y2="96" stroke="#e0a005" stroke-width="1" stroke-dasharray="6 5"/>
+            <text x="464" y="92" font-family="monospace" font-size="10" fill="#7f5200" text-anchor="end">threshold</text>
+            <polyline fill="none" stroke="#17191a" stroke-width="1.5" points="60,72 430,72"/>
+            <polyline fill="none" stroke="#17191a" stroke-width="1.5" stroke-dasharray="5 4" points="60,76 330,76 352,132 430,186"/>
+            <circle cx="345" cy="96" r="3.5" fill="#e0a005"/>
+            <text x="60" y="62" font-family="monospace" font-size="10" fill="#666b6f">motor side</text>
+            <text x="200" y="118" font-family="monospace" font-size="10" fill="#666b6f">specimen side</text>
+            <text x="352" y="88" font-family="monospace" font-size="10" fill="#7f5200">stop</text>
+            <text x="255" y="222" font-family="monospace" font-size="10" fill="#666b6f" text-anchor="middle">cycles</text>
+            <text x="20" y="120" font-family="monospace" font-size="10" fill="#666b6f" transform="rotate(-90 20 120)" text-anchor="middle">rpm</text>
+          </svg>
+        </div>
+        <figcaption>
+          <span class="fig-no">Fig. 9</span>
+          <span>Schematic of the differential-rpm detector, not measured data: the two hall-effect readings agree until a crack reduces what the specimen end transmits, and the divergence trips the stop.</span>
+        </figcaption>
+      </figure>
+    </section>
+
+    <section id="changes">
+      <h2>12 What I'd change</h2>
+
+      <h3>Replace the failure detector with a load-drop criterion</h3>
+      <p>The second hall sensor exists to catch a crack. The load cell already in the load path could do it instead, which deletes a sensor, its cable run across a rotating assembly, and a failure point. And the load path suggests it would work: load is applied by turning a threaded tensioner against a nylon rope, not by hanging a dead weight, which makes the format displacement-controlled rather than load-controlled. In that arrangement the rope and spring act as a series spring — when the specimen loses stiffness, the indicated load falls with it, so a crack is visible before the two halves separate. That reading needs confirming against the free-body diagram in the report. If it holds, the criterion improves and the second sensor comes out, which is the best kind of change.</p>
+
+      <h3>On-board storage</h3>
+      <p>Getting data off the machine currently needs a laptop, a USB cable, and an application running on it. SD or USB-host storage on the machine removes the tether and makes the rig usable anywhere in the lab.</p>
+
+      <h3>Continuous logging</h3>
+      <p>Log a row per interval, not one row per test. Load drift, speed sag, and the run-up to failure are all visible in a time series and invisible in an average. This changes the data more than the storage change does.</p>
+
+      <h3>Machined blocks instead of printed ones</h3>
+      <p>Aluminum blocks were the original plan; budget put us on ASA. The prints cracked under bolt compression, which is what a printed part does when it is asked to be a stiff structural member in a vibrating assembly. Machining them removes the vibration problem's root cause, the alignment problem's root cause, and the cracking in one change.</p>
+
+      <h3>Crimped steel cable instead of knotted nylon rope</h3>
+      <p>The rope needs knots, and knots need a precise length to set the load geometry. A crimped steel cable is repeatable, shorter to assemble, and does not creep.</p>
+    </section>
+
+    <section id="artifacts">
+      <h2>13 Artifacts</h2>
+      <p>The drawing set, bill of materials, firmware excerpt, and the failure-run CSV are being prepared for publication and are available on request: <a href="mailto:charleswarren740@gmail.com">charleswarren740@gmail.com</a>.</p>
+
+      <h3>Credits</h3>
+      <p>Team of seven, two semesters. My scope: firmware and closed-loop speed control, differential-rpm failure detection, the PC logging application, the laser-cut safety enclosure with hall-effect interlocks, machine assembly, and machining support.</p>
+      <p class="small">Bearing specification and the motor/bearing mounting blocks were other team members' work and are credited to them; names to be added once each teammate has confirmed publication.</p>
+
+      <p><a href="../index.html">Back to the homepage</a></p>
+    </section>
+
+  </div>
+</div>
+</div>
+</main>
+
+<footer class="footer">
+  <div class="container">
+    <div class="footer__grid">
+      <div>
+        <h2>Available for full-time mechanical engineering roles from January 2027.</h2>
+      </div>
+      <div>
+        <h4 class="label">Contact</h4>
+        <ul>
+          <li><a href="mailto:charleswarren740@gmail.com">charleswarren740@gmail.com</a></li>
+          <li><a href="https://www.linkedin.com/in/charles-warren-007396230/" rel="noopener">LinkedIn</a></li>
+          <li><a href="../resume.pdf" target="_blank" rel="noopener">Résumé (PDF, 95 KB)</a></li>
+        </ul>
+      </div>
+      <div>
+        <h4 class="label">Pages</h4>
+        <ul>
+          <li><a href="../index.html">Home</a></li>
+          <li><a href="../about.html">About</a></li>
+        </ul>
+      </div>
+    </div>
+    <p class="availability">Tampa, Florida · BS Mechanical Engineering, University of South Florida · December 2026</p>
+  </div>
+</footer>
+
+<script src="../assets/js/app.js"></script>
+</body>
+</html>
