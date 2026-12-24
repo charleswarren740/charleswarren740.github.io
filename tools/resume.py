@@ -15,7 +15,7 @@ OUT = ROOT / ".dsh" / "scratch"
 
 NAME = "Charles Warren"
 EMAIL = "charleswarren740@gmail.com"
-PHONE = "(727) 600-7957"
+PHONE = ""
 LINKEDIN = "linkedin.com/in/charles-warren-007396230"
 LOCATION = "Tampa, FL"
 
