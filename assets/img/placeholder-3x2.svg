@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 800" role="img" aria-label="Placeholder: a real 3 by 2 landscape photograph is still required for this slot.">
+  <rect width="1200" height="800" fill="#EDEDEA"/>
+  <rect x="24" y="24" width="1152" height="752" fill="#EDEDEA" stroke="#BFC1BC" stroke-width="3" stroke-dasharray="14 12"/>
+  <text x="600" y="380" text-anchor="middle" font-family="monospace" font-size="34" fill="#666B6F">IMAGE REQUIRED</text>
+  <text x="600" y="430" text-anchor="middle" font-family="monospace" font-size="24" fill="#8A8D89">3:2 landscape · 1200 × 800</text>
+</svg>
